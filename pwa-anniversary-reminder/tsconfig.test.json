@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // 测试里大量使用 list[0].xxx 断言，关掉索引越界检查更贴近实际使用
+    "noUncheckedIndexedAccess": false,
+    "types": ["vitest/globals", "node"]
+  }
+}

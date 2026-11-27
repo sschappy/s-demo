@@ -1,0 +1,18 @@
+# Pages 项目配置（Direct Upload 路线）
+#
+# 为什么放在 wrangler.toml 而不是 wrangler.jsonc：
+#   之前踩过一次坑——`wrangler deploy`（Worker 路线）会自动往 dist/ 注入
+#   wrangler.json，而 Pages 会把 dist 里的所有文件当静态资源公开上传。
+#   .toml 不会被 vite 拷进产物，也不会被 wrangler pages deploy 注入。
+#
+# 这个文件只声明 D1 绑定，供 `functions/` 里的 Pages Functions 使用。
+# 静态资源目录由 deploy.mjs 显式指定（`pages deploy dist`），不在这里写。
+
+name = "anniversary"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-27"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "anniversary-db"
+database_id = "REPLACE_WITH_YOUR_D1_ID"

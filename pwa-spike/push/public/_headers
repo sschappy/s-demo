@@ -1,0 +1,16 @@
+# Cloudflare Pages 响应头配置
+#
+# 放在 public/ 下，构建时原样复制到 dist/，Pages 会读取它。
+# 文档：https://developers.cloudflare.com/pages/configuration/headers/
+
+# Pages 对 .webmanifest 返回 application/manifest+json 但不带 charset。
+# 文件内容全是中文，显式声明 UTF-8 消除解析歧义（防御性配置，非已知故障）。
+/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+
+# Service Worker 显式声明 UTF-8，并禁止缓存。
+# no-cache 是真实需要：没有它，手机上可能长期运行旧版 SW，
+# 推送逻辑改了也不生效，且从外观上完全看不出来。
+/sw.js
+  Content-Type: application/javascript; charset=utf-8
+  Cache-Control: no-cache

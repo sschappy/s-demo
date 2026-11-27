@@ -1,0 +1,38 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+.wrangler/
+.cloudbase/
+
+# 本地 secrets —— 绝对不要提交
+.env
+.env.local
+.env.*.local
+.dev.vars
+
+# 本地生成的部署配置
+#
+# wrangler.toml 含「你的」D1 database_id，由 npm run db:migrate 从
+# wrangler.toml.example 生成。每个人的 id 不同，所以不进仓库。
+# 模板 wrangler.toml.example 进仓库。
+wrangler.toml
+!wrangler.toml.example
+
+# 云函数依赖
+cloudbase/functions/*/node_modules/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
+
+# 测试报告
+coverage/
+
+.dev.vars*
+!.dev.vars.example
+!.env.example

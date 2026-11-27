@@ -1,0 +1,31 @@
+{
+  "name": "pwa-spike-push",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Web Push 可行性验证：PWA + iOS 主屏通知 + VAPID + Cloudflare Pages",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "dev": "vite dev",
+    "build": "vite build",
+    "deploy": "node scripts/deploy.mjs",
+    "vapid": "node scripts/gen-vapid.mjs --apply",
+    "db:migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.168.0"
+  }
+}

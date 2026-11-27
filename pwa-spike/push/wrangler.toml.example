@@ -1,0 +1,12 @@
+# Cloudflare Pages 配置 —— Web Push 验证项目
+#
+# 这是一个独立的 Pages 项目，不要复用业务项目的名字。
+
+name = "pwa-spike-push"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-27"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pwa-spike-push-db"
+database_id = "REPLACE_WITH_YOUR_D1_ID"

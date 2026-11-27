@@ -1,0 +1,48 @@
+name: 仓库保活
+
+# 目的：公开仓库 60 天无活动会「自动禁用所有定时工作流」，导致推送静默停止。
+# 本工作流每月创建一个 issue 并立刻关闭，制造仓库活动，但不产生任何 commit。
+#
+# ⚠️ 不确定性说明（重要）：
+#   GitHub 文档只写「no repository activity」，未明确定义哪些操作计入。
+#   业界普遍认为 commit/push 一定计入，issue 类操作大概率计入但未获官方确认。
+#   因此本方案是「尽力而为」，不能保证 100% 有效。
+#   兜底手段见 docs/keepalive.md。
+
+on:
+  schedule:
+    # 每月 1 日 UTC 03:17（避开整点高峰）
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: 创建并关闭心跳 issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          TITLE="keepalive $(date -u +%Y-%m)"
+
+          # 先看本月是否已经打过卡，避免手动重复触发时刷 issue
+          EXISTS=$(gh issue list --repo "$REPO" --search "$TITLE in:title" --state all --json title --jq 'length')
+          if [ "$EXISTS" != "0" ]; then
+            echo "本月已打卡，跳过"
+            exit 0
+          fi
+
+          BODY=$(printf '自动保活标记。\n\n用于避免公开仓库 60 天无活动导致定时工作流被自动禁用。\n可以安全忽略。\n\n时间：%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+
+          URL=$(gh issue create --repo "$REPO" --title "$TITLE" --body "$BODY")
+          echo "已创建: $URL"
+
+          NUM=${URL##*/}
+          gh issue close "$NUM" --repo "$REPO" --comment "自动关闭"
+          echo "已关闭 #$NUM"

@@ -124,13 +124,16 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   return (
     <>
       {children}
-      <LogoutButton
-        label={userLabel}
-        onDone={() => {
-          setUserLabel(null)
-          setState('login')
-        }}
-      />
+      {/* 退出按钮放在内容流末尾而不是 fixed 浮层，见样式注释 */}
+      <div className="logout-wrap">
+        <LogoutButton
+          label={userLabel}
+          onDone={() => {
+            setUserLabel(null)
+            setState('login')
+          }}
+        />
+      </div>
     </>
   )
 }

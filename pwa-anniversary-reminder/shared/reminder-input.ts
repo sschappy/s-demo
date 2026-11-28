@@ -21,6 +21,8 @@ export interface ReminderInput {
   timeOfDay: string
   timezone: string
   advanceMinutes: number[]
+  /** 主题色标识；null 表示未指定，前端按 id 兜底 */
+  color: string | null
   active: boolean
 }
 
@@ -135,6 +137,13 @@ export function validateReminderInput(raw: unknown): ValidationResult {
 
   const active = r.active === undefined ? true : Boolean(r.active)
 
+  // 主题色：只接受非空短字符串，非法值一律当作未指定（前端按 id 兜底），
+  // 不因此拒绝整条输入——颜色是装饰性的，不该挡住保存。
+  let color: string | null = null
+  if (typeof r.color === 'string' && /^[a-z]{2,16}$/.test(r.color)) {
+    color = r.color
+  }
+
   return {
     ok: true,
     value: {
@@ -149,6 +158,7 @@ export function validateReminderInput(raw: unknown): ValidationResult {
       timeOfDay,
       timezone,
       advanceMinutes: advances,
+      color,
       active,
     },
   }

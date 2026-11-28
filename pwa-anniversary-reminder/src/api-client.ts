@@ -108,6 +108,8 @@ export interface ReminderDTO {
   timeOfDay: string
   timezone: string
   advanceMinutes: number[]
+  /** 主题色标识，null 时前端按 id 兜底 */
+  color: string | null
   active: boolean
   createdAt: string
   updatedAt: string
@@ -126,6 +128,7 @@ export interface ReminderPayload {
   timeOfDay: string
   timezone: string
   advanceMinutes: number[]
+  color: string | null
   active: boolean
 }
 

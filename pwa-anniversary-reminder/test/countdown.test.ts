@@ -60,8 +60,9 @@ describe('formatCountdown —— 倒计时文案', () => {
     expect(formatCountdown(0, 180)).toBe('今天 3 小时后')
   })
 
-  it('今天剩下的时间太多时退回「就是今天」', () => {
-    expect(formatCountdown(0, 13 * 60)).toBe('就是今天')
+  it('今天剩下的时间太多时只说「今天」', () => {
+    // 与 countdownParts 保持同一措辞：12 小时以上不再报具体小时数
+    expect(formatCountdown(0, 13 * 60)).toBe('今天')
   })
 
   it('明天 / 后天', () => {

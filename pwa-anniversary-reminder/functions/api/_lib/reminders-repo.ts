@@ -31,6 +31,7 @@ interface ReminderRow {
   time_of_day: string
   timezone: string
   advance_minutes: string
+  color: string | null
   active: number
   created_at: string
   updated_at: string
@@ -58,6 +59,7 @@ export function rowToReminder(row: ReminderRow): Reminder {
     timeOfDay: row.time_of_day,
     timezone: row.timezone,
     advanceMinutes: advances,
+    color: row.color ?? null,
     active: row.active === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -67,7 +69,7 @@ export function rowToReminder(row: ReminderRow): Reminder {
 const SELECT_COLUMNS = `
   id, title, note, calendar_type, year, month, day,
   repeat_type, repeat_interval, time_of_day, timezone,
-  advance_minutes, active, created_at, updated_at
+  advance_minutes, color, active, created_at, updated_at
 `
 
 /** 列出某个用户的全部提醒 */
@@ -111,8 +113,8 @@ export async function insertReminder(
       `INSERT INTO reminders (
         id, owner_id, title, note, calendar_type, year, month, day,
         repeat_type, repeat_interval, time_of_day, timezone,
-        advance_minutes, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        advance_minutes, color, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       reminder.id,
@@ -128,6 +130,7 @@ export async function insertReminder(
       reminder.timeOfDay,
       reminder.timezone,
       JSON.stringify(reminder.advanceMinutes),
+      reminder.color,
       reminder.active ? 1 : 0,
       reminder.createdAt,
       reminder.updatedAt,
@@ -148,7 +151,7 @@ export async function updateReminder(
       `UPDATE reminders SET
         title = ?, note = ?, calendar_type = ?, year = ?, month = ?, day = ?,
         repeat_type = ?, repeat_interval = ?, time_of_day = ?, timezone = ?,
-        advance_minutes = ?, active = ?, updated_at = ?
+        advance_minutes = ?, color = ?, active = ?, updated_at = ?
       WHERE id = ? AND owner_id = ?`,
     )
     .bind(
@@ -163,6 +166,7 @@ export async function updateReminder(
       input.timeOfDay,
       input.timezone,
       JSON.stringify(input.advanceMinutes),
+      input.color,
       input.active ? 1 : 0,
       updatedAt,
       id,

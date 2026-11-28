@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ApiError, type ReminderDTO, type ReminderPayload } from './api-client'
 import { lunarDayName, lunarMonthName } from './format'
+import { COLOR_KEYS, COLOR_LABELS, defaultColorFor, type ColorKey } from './colors'
 
 /**
  * 新增/编辑表单。
@@ -23,11 +24,13 @@ const ADVANCE_PRESETS = [
 
 interface Props {
   initial: ReminderDTO | null
+  /** 当前已有的颜色，用于给新建的纪念日挑一个还没被占用的 */
+  usedColors?: Array<string | null>
   onSave: (payload: ReminderPayload) => Promise<void>
   onCancel: () => void
 }
 
-export function ReminderForm({ initial, onSave, onCancel }: Props) {
+export function ReminderForm({ initial, usedColors = [], onSave, onCancel }: Props) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [note, setNote] = useState(initial?.note ?? '')
   const [calendarType, setCalendarType] = useState<'solar' | 'lunar'>(
@@ -47,6 +50,15 @@ export function ReminderForm({ initial, onSave, onCancel }: Props) {
   const [repeatInterval, setRepeatInterval] = useState(initial?.repeatInterval ?? 1)
   const [timeOfDay, setTimeOfDay] = useState(initial?.timeOfDay ?? '09:00')
   const [advances, setAdvances] = useState<number[]>(initial?.advanceMinutes ?? [0])
+  // 主题色：新建时由外层传入「未被占用的默认色」，编辑时沿用原色
+  const [color, setColor] = useState<ColorKey>(() => {
+    if (initial) {
+      // 编辑：沿用原色；旧数据没有颜色则按 id 兜底
+      return (initial.color as ColorKey) || defaultColorFor([], initial.id)
+    }
+    // 新建：挑一个还没被占用的，避免前几条撞色
+    return defaultColorFor(usedColors, 'new')
+  })
   const [customAdvanceValue, setCustomAdvanceValue] = useState('')
   const [customAdvanceUnit, setCustomAdvanceUnit] = useState<'minutes' | 'hours' | 'days'>('days')
 
@@ -95,6 +107,7 @@ export function ReminderForm({ initial, onSave, onCancel }: Props) {
       timeOfDay: normalizeTime(timeOfDay),
       timezone: 'Asia/Shanghai',
       advanceMinutes: advances.length > 0 ? advances : [0],
+      color,
       active: initial?.active ?? true,
     }
 
@@ -133,7 +146,7 @@ export function ReminderForm({ initial, onSave, onCancel }: Props) {
             className="input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="比如：妈妈生日"
+            placeholder="比如：结婚纪念日"
             maxLength={100}
             disabled={busy}
           />
@@ -148,6 +161,22 @@ export function ReminderForm({ initial, onSave, onCancel }: Props) {
             maxLength={500}
             disabled={busy}
           />
+        </FormRow>
+
+        <FormRow label="颜色">
+          <div className="color-picker">
+            {COLOR_KEYS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={`color-dot c-${k} ${color === k ? 'color-dot-active' : ''}`}
+                onClick={() => setColor(k)}
+                disabled={busy}
+                aria-label={COLOR_LABELS[k]}
+                title={COLOR_LABELS[k]}
+              />
+            ))}
+          </div>
         </FormRow>
 
         <FormRow label="日历">

@@ -31,7 +31,7 @@ import { hashPassphrase, verifyPassphrase } from '../shared/passphrase'
 import { createD1SchedulerDb } from '../functions/api/_lib/scheduler-db'
 import { dispatchDueWithMeta, type PushFn } from '../worker/cron'
 
-const MIGRATIONS = ['0001_init.sql', '0002_users.sql']
+const MIGRATIONS = ['0001_init.sql', '0002_users.sql', '0003_reminder_color.sql']
 
 /** 把 node:sqlite 适配成 D1Database 的最小形状 */
 function createTestDb(): D1Database {

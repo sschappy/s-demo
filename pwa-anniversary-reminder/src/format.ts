@@ -25,7 +25,7 @@ export function formatCountdown(daysLeft: number, inMinutes: number): string {
     if (inMinutes < 60) return `${inMinutes} 分钟后`
     const hours = Math.floor(inMinutes / 60)
     if (hours < 12) return `今天 ${hours} 小时后`
-    return '就是今天'
+    return '今天'
   }
 
   if (daysLeft === 1) return '明天'
@@ -86,6 +86,59 @@ export function describeDate(reminder: {
   const m = String(Math.abs(reminder.month)).padStart(2, '0')
   const d = String(reminder.day).padStart(2, '0')
   return `${reminder.year}-${m}-${d}`
+}
+
+/** 倒计时的展示形态 */
+export interface CountdownParts {
+  /** 大字部分，如 "3"、"今天"、"明天" */
+  value: string
+  /** 小字单位，如 "天"、"个月"；词形（今天/明天）时为空 */
+  unit: string
+  /**
+   * 紧急度，决定卡片配色：
+   *   today  —— 当天，需要强调（暖色）
+   *   soon   —— 7 天内
+   *   normal —— 30 天内
+   *   far    —— 更远或者已过
+   */
+  tone: 'today' | 'soon' | 'normal' | 'far'
+}
+
+/**
+ * 把倒计时拆成「大字 + 小字单位」，供列表卡片做大号排版。
+ *
+ * 与 formatCountdown 的区别：那个返回一整句话（用于无障碍和详情页），
+ * 这个返回可分别设置字号的两段，用于卡片视觉。
+ * 两者共用同一套判断，改规则时要一起改。
+ */
+export function countdownParts(daysLeft: number, inMinutes: number): CountdownParts {
+  if (daysLeft < 0) {
+    return { value: String(-daysLeft), unit: '天前', tone: 'far' }
+  }
+
+  if (daysLeft === 0) {
+    if (inMinutes <= 1) return { value: '马上', unit: '', tone: 'today' }
+    if (inMinutes < 60) return { value: String(inMinutes), unit: '分钟后', tone: 'today' }
+    if (inMinutes < 720) {
+      return { value: String(Math.floor(inMinutes / 60)), unit: '小时后', tone: 'today' }
+    }
+    return { value: '今天', unit: '', tone: 'today' }
+  }
+
+  if (daysLeft === 1) return { value: '明天', unit: '', tone: 'soon' }
+  if (daysLeft === 2) return { value: '后天', unit: '', tone: 'soon' }
+
+  if (daysLeft < 30) return { value: String(daysLeft), unit: '天', tone: 'soon' }
+  if (daysLeft < 365) {
+    return { value: String(Math.floor(daysLeft / 30)), unit: '个月', tone: 'normal' }
+  }
+
+  const years = daysLeft / 365
+  return {
+    value: years < 1.5 ? '1' : String(Math.floor(years)),
+    unit: '年',
+    tone: 'far',
+  }
 }
 
 /** 重复规则的人话描述 */

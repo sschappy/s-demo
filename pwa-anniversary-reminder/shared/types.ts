@@ -47,6 +47,14 @@ export interface Reminder {
    */
   advanceMinutes: number[]
 
+  /**
+   * 主题色标识，如 'rose'、'indigo'。
+   *
+   * 存标识而不是色值：深浅模式各有一套色板，前端各自映射。
+   * 为 null 时前端按 id 哈希兜底，保证旧数据也能有区分度。
+   */
+  color: string | null
+
   active: boolean
   createdAt: string
   updatedAt: string

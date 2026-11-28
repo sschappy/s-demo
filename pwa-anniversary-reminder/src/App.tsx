@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AppShell } from './Auth'
 import { ReminderList } from './ReminderList'
 import { PushSettings } from './PushSettings'
+import { IconCalendarHeart, IconSettings } from './icons'
 
 /**
  * 应用根组件。
@@ -32,14 +33,20 @@ export default function App() {
         <button
           className={tab === 'list' ? 'tab tab-active' : 'tab'}
           onClick={() => setTab('list')}
+          aria-label="纪念日"
+          title="纪念日"
         >
-          纪念日
+          <IconCalendarHeart size={22} />
+          <span className="tab-label">纪念日</span>
         </button>
         <button
           className={tab === 'settings' ? 'tab tab-active' : 'tab'}
           onClick={() => setTab('settings')}
+          aria-label="设置"
+          title="设置"
         >
-          设置
+          <IconSettings size={22} />
+          <span className="tab-label">设置</span>
         </button>
       </nav>
     </AppShell>

@@ -1,5 +1,8 @@
 :root {
-  --bg: #f8fafc;
+  /* 页面背景：不是纯白，带一点冷暖过渡，让卡片浮起来。
+   * 纯白背景 + 白色卡片 = 卡片边界消失，整体显得空。 */
+  --bg: #f4f6fb;
+  --bg-accent: #eef1f9;
   --card: #ffffff;
   --text: #0f172a;
   --muted: #64748b;
@@ -8,6 +11,13 @@
   --warn: #dc2626;
   --border: #e2e8f0;
   --input-bg: #ffffff;
+
+  /* 主体文字/数字色，由 .c-* 类按纪念日的主题色覆盖 */
+  --c-fg: #0f172a;
+  --c-a: #f8fafc;
+  --c-b: #eef2f7;
+  --c-glow: rgba(100, 116, 139, 0.10);
+  --c-border: #e2e8f0;
 }
 
 * {
@@ -25,19 +35,124 @@ body {
   -webkit-font-smoothing: antialiased;
   /* iOS 上禁用横向滚动，避免长标题撑破 */
   overflow-x: hidden;
+  /* 背景铺满视口高度，避免内容少时下方露出一条不同的颜色 */
+  min-height: 100vh;
+}
+
+/* 页面背景加两层极淡的光晕，让空白的区域有层次。
+ * 用 fixed 伪元素而不是 body 的 background-image：
+ *   body 的背景会随内容滚动，内容少时下半屏是纯色；
+ *   fixed 的伪元素铺满视口，任何滚动位置都一致。 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, var(--bg-accent) 0%, transparent 70%),
+    radial-gradient(ellipse 60% 40% at 100% 110%, var(--bg-accent) 0%, transparent 65%);
 }
 
 .app {
   max-width: 640px;
   margin: 0 auto;
   /* 留出 iOS 刘海、底部安全区，以及底部 tabbar */
-  padding: calc(24px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom));
+  /* 底部留白要盖住 tabbar（图标+文字约 56px）加上安全区 */
+  padding: calc(24px + env(safe-area-inset-top)) 16px calc(88px + env(safe-area-inset-bottom));
 }
 
 .header h1 {
   margin: 0;
   font-size: 24px;
   letter-spacing: -0.02em;
+}
+
+/* 列表页头部：左侧品牌区 + 右侧添加按钮 */
+.header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 图标放在一个渐变小方块里，比裸图标更有「应用感」 */
+.brand-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: #fff;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 60%, #4338ca 100%);
+  border-radius: 13px;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+}
+
+.brand-text {
+  min-width: 0;
+}
+
+.brand-text h1 {
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.brand-text .subtitle {
+  margin: 1px 0 0;
+}
+
+/* 头部与列表之间的间距。之前 .subtitle 自带 margin-bottom: 20px，
+ * 但头部改成 flex 布局后那个边距不生效了，这里显式给出行间距 */
+.header-row {
+  margin-bottom: 20px;
+}
+
+/* 右上角添加按钮：圆形，主题色描边 */
+.icon-btn-add {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  color: #fff;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 3px 10px rgba(79, 70, 229, 0.3);
+  transition: transform 0.12s ease;
+}
+
+.icon-btn-add:active {
+  transform: scale(0.93);
+}
+
+/* 详情页右上角编辑按钮：低调的圆形，不抢主视觉 */
+.icon-btn-edit {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--primary);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.icon-btn-edit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .subtitle {
@@ -133,7 +248,11 @@ select.input {
   margin-top: 8px;
 }
 
-/* ===== 列表 ===== */
+/* ===== 列表 =====
+ *
+ * 卡片只承载两个信息：名称、倒计时。
+ * 其余细节全部在详情页，所以这里可以做得很大、很安静。
+ */
 
 .reminder-list {
   list-style: none;
@@ -141,107 +260,385 @@ select.input {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-
-.reminder-card {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 12px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px 16px;
+  gap: 12px;
 }
 
 .reminder-inactive {
   opacity: 0.55;
 }
 
-.reminder-main {
-  min-width: 0;
+/* ===== 左滑行 ===== */
+
+.swipe-row {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
 }
 
-.reminder-title-row {
+/* 操作按钮垫在卡片下面，卡片左移时露出 */
+.swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  /* 必须在卡片下面：卡片是 .swipe-content，DOM 顺序在后，
+   * 不显式设 z-index 会盖住按钮 */
+  z-index: 0;
+}
+
+.swipe-btn {
+  flex: 1;
+  border: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.swipe-btn-pause {
+  background: #64748b;
+}
+
+.swipe-btn-edit {
+  background: var(--primary);
+}
+
+.swipe-content {
+  position: relative;
+  /* 拖动时不要动画，松手吸附时才打开过渡 */
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.swipe-dragging {
+  transition: none;
+}
+
+/* ===== 卡片 ===== */
+
+.reminder-card {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.reminder-title {
-  font-size: 16px;
-  font-weight: 600;
-  white-space: nowrap;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 88px;
+  padding: 18px 20px;
+  font-family: inherit;
+  /* 必须显式设置：这是 <button>，浏览器默认用 buttontext 颜色，
+   * 深色模式下是黑色，会与深色背景糊在一起 */
+  color: var(--text);
+  text-align: left;
+  /* 渐变背景由 .c-* 提供，这里给个兜底 */
+  background-image: linear-gradient(135deg, var(--c-a) 0%, var(--c-b) 100%);
+  border: 1px solid var(--c-border);
+  border-radius: 18px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.tag-inactive {
+/* 左上角光晕：让纯渐变不至于太平，有一点「受光」的立体感。
+ * 用伪元素而不是 background 多重渐变，是为了能单独控制不透明度。 */
+.reminder-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: radial-gradient(
+    circle 120px at 12% 0%,
+    var(--c-glow) 0%,
+    transparent 70%
+  );
+  pointer-events: none;
+}
+
+.card-title {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  /* 最多两行，超出省略 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.card-right {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
-  font-size: 11px;
-  padding: 1px 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.card-value {
+  color: var(--c-fg);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-unit {
+  color: var(--c-fg);
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.card-none {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* ===== 纪念日主题色 =====
+ *
+ * 每种颜色定义四个变量：
+ *   --c-fg     倒计时数字与强调色
+ *   --c-a/-b   卡片渐变的两端
+ *   --c-glow   左上角光晕
+ *   --c-border 边框
+ *
+ * 深浅模式各一套。浅色用高明度低饱和的底 + 饱和的强调色；
+ * 深色把底压到接近背景亮度，只靠轻微的色相偏移区分，
+ * 强调色提亮以保住对比度。
+ */
+
+/* --- 浅色 --- */
+.c-rose   { --c-fg:#be123c; --c-a:#fff5f7; --c-b:#ffe1e8; --c-glow:rgba(225,29,72,.16);  --c-border:#f9c6d2; }
+.c-amber  { --c-fg:#b45309; --c-a:#fffaeb; --c-b:#feefc7; --c-glow:rgba(245,158,11,.17); --c-border:#f5d896; }
+.c-lime   { --c-fg:#4d7c0f; --c-a:#f8fdf0; --c-b:#e8f5cd; --c-glow:rgba(132,204,22,.16); --c-border:#d4e8a8; }
+.c-teal   { --c-fg:#0f766e; --c-a:#f2fdfb; --c-b:#d7f2ec; --c-glow:rgba(13,148,136,.15); --c-border:#b3e2d9; }
+.c-sky    { --c-fg:#0369a1; --c-a:#f3faff; --c-b:#dbeefb; --c-glow:rgba(14,165,233,.15); --c-border:#bae0f5; }
+.c-indigo { --c-fg:#4338ca; --c-a:#f7f7ff; --c-b:#e4e2fd; --c-glow:rgba(79,70,229,.15);  --c-border:#cbc7f7; }
+.c-violet { --c-fg:#7e22ce; --c-a:#fbf7ff; --c-b:#efe0fd; --c-glow:rgba(168,85,247,.15); --c-border:#ddc4f7; }
+.c-slate  { --c-fg:#475569; --c-a:#f9fafb; --c-b:#e9edf2; --c-glow:rgba(100,116,139,.12);--c-border:#d6dde5; }
+
+.reminder-card:active {
+  transform: scale(0.985);
+}
+
+/* ===== 空状态 ===== */
+
+.empty {
+  text-align: center;
+  padding: 56px 0 40px;
+  color: var(--muted);
+}
+
+/* 一个简单的图形，比两行灰字有温度 */
+.empty-art {
+  width: 88px;
+  height: 88px;
+  margin: 0 auto 20px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, var(--card) 0 34%, transparent 34%),
+    radial-gradient(circle at 50% 50%, transparent 0 46%, var(--border) 46% 48%, transparent 48%),
+    radial-gradient(circle at 50% 50%, transparent 0 62%, var(--border) 62% 63%, transparent 63%),
+    var(--bg);
+  opacity: 0.9;
+}
+
+.empty-hint {
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+/* ===== 详情页 ===== */
+
+.detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.back-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--primary);
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* 主视觉：名称 + 大号倒计时 */
+.detail-hero {
+  position: relative;
+  padding: 28px 24px 24px;
+  border-radius: 22px;
+  border: 1px solid var(--border);
+  background-image: linear-gradient(135deg, var(--c-a) 0%, var(--c-b) 100%);
+  text-align: center;
+  overflow: hidden;
+}
+
+/* 光晕：与卡片同一套做法 */
+.detail-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle 200px at 50% -10%, var(--c-glow) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.detail-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+.detail-title {
+  margin: 0 0 18px;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.hero-countdown {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+
+.hero-value {
+  color: var(--c-fg);
+  font-size: 64px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-unit {
+  color: var(--c-fg);
+  font-size: 18px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.hero-sub {
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.hero-sentence {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.hero-empty {
+  margin: 0;
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.hero-paused {
+  display: inline-block;
+  margin-top: 14px;
+  padding: 3px 10px;
+  font-size: 12px;
   border-radius: 999px;
   background: var(--border);
   color: var(--muted);
 }
 
-.reminder-meta {
-  margin-top: 4px;
-  font-size: 13px;
+/* 详细信息列表 */
+.detail-list {
+  margin: 20px 0 0;
+  padding: 4px 18px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+}
+
+.detail-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.detail-item:last-child {
+  border-bottom: none;
+}
+
+.detail-item dt {
+  flex: 0 0 auto;
+  font-size: 14px;
   color: var(--muted);
 }
 
-.reminder-advance {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.reminder-note {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--text);
-  opacity: 0.75;
-  white-space: pre-wrap;
+.detail-item dd {
+  margin: 0;
+  font-size: 15px;
+  text-align: right;
   word-break: break-word;
 }
 
-.reminder-side {
-  text-align: right;
-  white-space: nowrap;
+.detail-item-full {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 
-.countdown {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--primary);
-  font-variant-numeric: tabular-nums;
+.detail-item-full dd {
+  text-align: left;
 }
 
-.countdown-none {
-  color: var(--muted);
-  font-weight: 500;
+.detail-note {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  opacity: 0.85;
 }
 
-.next-date {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.reminder-actions {
-  grid-column: 1 / -1;
+.detail-actions {
   display: flex;
-  gap: 14px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.detail-actions .btn {
+  margin-top: 0;
+  flex: 1;
+}
+
+.btn-danger {
+  color: #fff;
+  background: var(--warn);
+}
+
+.btn-danger:active {
+  opacity: 0.85;
 }
 
 .link-btn {
   padding: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-family: inherit;
   color: var(--primary);
   background: none;
@@ -250,19 +647,45 @@ select.input {
   touch-action: manipulation;
 }
 
-.link-danger {
-  color: var(--warn);
+.link-btn:disabled {
+  opacity: 0.5;
 }
 
-.empty {
-  text-align: center;
-  padding: 48px 0;
-  color: var(--muted);
+/* ===== 颜色选择器 ===== */
+
+.color-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 0;
 }
 
-.empty-hint {
-  font-size: 13px;
-  margin-top: 4px;
+/* 每个色点用对应主题色的渐变，所见即所得 */
+.color-dot {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background-image: linear-gradient(135deg, var(--c-b) 0%, var(--c-fg) 100%);
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.12s ease;
+}
+
+.color-dot:active {
+  transform: scale(0.92);
+}
+
+/* 选中态：外圈白环 + 主题色描边，深浅模式下都清晰 */
+.color-dot-active {
+  border-color: var(--card);
+  box-shadow: 0 0 0 2px var(--c-fg);
+}
+
+.color-dot:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* ===== 表单页 ===== */
@@ -504,8 +927,12 @@ select.input {
 
 .tab {
   flex: 1;
-  padding: 14px 0;
-  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 9px 0 8px;
+  font-size: 11px;
   font-family: inherit;
   color: var(--muted);
   background: none;
@@ -519,19 +946,49 @@ select.input {
   font-weight: 600;
 }
 
+.tab-label {
+  line-height: 1;
+}
+
+/* 深色下页签图标稍微提亮一点，否则在深底上偏灰 */
+@media (prefers-color-scheme: dark) {
+  .tab {
+    color: #7c8798;
+  }
+
+  .tab-active {
+    color: #a5b4fc;
+  }
+}
+
+/* 退出按钮。
+ *
+ * 曾经是 position:fixed 浮在右下角，结果是永远压住列表最后一张卡片的
+ * 「添加纪念日」按钮，而且滚动时一直悬着，视觉噪音很大。
+ * 改为普通流内元素，跟着内容走。
+ *
+ * 包一层是因为它在 .app 之外，需要自己对齐内容宽度。 */
+.logout-wrap {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0 16px calc(96px + env(safe-area-inset-bottom));
+}
+
 .logout-btn {
-  position: fixed;
-  right: 16px;
-  bottom: calc(64px + env(safe-area-inset-bottom));
-  padding: 8px 14px;
-  font-size: 12px;
+  display: block;
+  margin: 32px auto 0;
+  padding: 9px 18px;
+  font-size: 13px;
   font-family: inherit;
   color: var(--muted);
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 999px;
   cursor: pointer;
-  z-index: 9;
+}
+
+.logout-btn:disabled {
+  opacity: 0.6;
 }
 
 .footer {
@@ -545,13 +1002,35 @@ select.input {
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f172a;
+    /* 深色背景不用纯黑，带一点蓝，和卡片的冷调呼应 */
+    --bg: #0b1120;
     --card: #1e293b;
     --text: #f1f5f9;
     --muted: #94a3b8;
     --border: #334155;
     --input-bg: #0f172a;
+
+    --c-fg: #f1f5f9;
+    --c-a: #1e293b;
+    --c-b: #19222f;
+    --c-glow: rgba(148, 163, 184, 0.07);
+    --c-border: #334155;
+
+    /* 深色背景的光晕比浅色更淡，否则会显得发灰 */
+    --bg-accent: #141d33;
   }
+
+  /* --- 深色主题色 ---
+   * 底色压到接近背景亮度，只靠色相偏移区分；
+   * 强调色提亮，保证在暗底上仍有足够对比度。 */
+  .c-rose   { --c-fg:#fb7185; --c-a:#241a22; --c-b:#2e1c26; --c-glow:rgba(251,113,133,.13); --c-border:#43303c; }
+  .c-amber  { --c-fg:#fbbf24; --c-a:#241f18; --c-b:#2e2618; --c-glow:rgba(251,191,36,.13);  --c-border:#463a26; }
+  .c-lime   { --c-fg:#a3e635; --c-a:#1b2318; --c-b:#212c18; --c-glow:rgba(163,230,53,.12);  --c-border:#35422a; }
+  .c-teal   { --c-fg:#5eead4; --c-a:#142625; --c-b:#16302d; --c-glow:rgba(94,234,212,.11);  --c-border:#26433f; }
+  .c-sky    { --c-fg:#7dd3fc; --c-a:#14212b; --c-b:#162a36; --c-glow:rgba(125,211,252,.12); --c-border:#26404e; }
+  .c-indigo { --c-fg:#a5b4fc; --c-a:#1b1e31; --c-b:#1f2340; --c-glow:rgba(165,180,252,.12); --c-border:#333a5c; }
+  .c-violet { --c-fg:#d8b4fe; --c-a:#231a2c; --c-b:#2b1e38; --c-glow:rgba(216,180,254,.12); --c-border:#42344f; }
+  .c-slate  { --c-fg:#cbd5e1; --c-a:#1c2430; --c-b:#1a2330; --c-glow:rgba(203,213,225,.07); --c-border:#334155; }
 
   .segmented {
     background: #0f172a;
@@ -570,5 +1049,9 @@ select.input {
 
   .code-block {
     background: rgba(255, 255, 255, 0.06);
+  }
+
+  .swipe-btn-pause {
+    background: #475569;
   }
 }

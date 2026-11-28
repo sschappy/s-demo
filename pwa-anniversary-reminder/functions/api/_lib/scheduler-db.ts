@@ -30,6 +30,7 @@ interface ReminderRow {
   time_of_day: string
   timezone: string
   advance_minutes: string
+  color: string | null
   active: number
   created_at: string
   updated_at: string
@@ -42,7 +43,7 @@ export function createD1SchedulerDb(db: D1Database): SchedulerDb {
         .prepare(
           `SELECT id, title, note, calendar_type, year, month, day,
                   repeat_type, repeat_interval, time_of_day, timezone,
-                  advance_minutes, active, created_at, updated_at
+                  advance_minutes, color, active, created_at, updated_at
            FROM reminders WHERE active = 1 AND owner_id IS NOT NULL`,
         )
         .all<ReminderRow>()

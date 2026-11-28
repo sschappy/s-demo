@@ -3,17 +3,18 @@
  * 一次性初始化：生成所有必需的 secret 并写入 Cloudflare Pages。
  *
  * 生成并写入：
- *   LOGIN_PASSPHRASE   登录口令（你不看就用不了，所以会打印出来）
  *   SESSION_SECRET     会话 Cookie 的 HMAC 密钥
- *   CRON_TOKEN         GitHub Actions 调 /api/cron 用的 Bearer token
+ *   CRON_TOKEN         外部定时器调 /api/cron 用的 Bearer token
  *   VAPID_PUBLIC_KEY   Web Push 公钥
  *   VAPID_PRIVATE_KEY  Web Push 私钥
  *   VAPID_SUBJECT      VAPID 联系地址
  *
- * 已存在的 secret 默认跳过，用 --rotate <名字> 强制覆盖。
+ * 注意：这里**不再生成 LOGIN_PASSPHRASE**。
+ * 多用户版本的口令以 PBKDF2 哈希存在 D1 的 users 表里，
+ * 用 `npm run add-user -- --label <名字>` 添加，口令会单独打印一次。
+ * 旧部署残留的 LOGIN_PASSPHRASE secret 可以删掉，它已被忽略。
  *
- * 为什么不每次都重新生成登录口令：
- *   重新生成会让所有已登录设备失效，且旧口令无从找回。
+ * 已存在的 secret 默认跳过，用 --rotate <名字> 强制覆盖。
  */
 
 import { execFileSync } from 'node:child_process'
@@ -119,10 +120,6 @@ async function plan(key, generate) {
   generated.set(key, await generate())
 }
 
-await plan('LOGIN_PASSPHRASE', () => {
-  // 9 字节 base64url ≈ 12 个字符，纯字母数字，手输不痛苦
-  return randomToken(9)
-})
 await plan('SESSION_SECRET', () => randomToken(32))
 await plan('CRON_TOKEN', () => randomToken(32))
 await plan('VAPID_SUBJECT', () => VAPID_SUBJECT)
@@ -156,19 +153,20 @@ console.log(`
 
   配置完成
 
-  登录口令（请记下来，之后不会再显示）：
-      ${generated.get('LOGIN_PASSPHRASE') ?? '（本次未重新生成，沿用旧的）'}
-
   cron token 已写入 secret。Cloudflare 的 secret 是加密存储、只写不可读，
   所以这里必须把它显示出来，请现在就记下：
 
       ${generated.get('CRON_TOKEN') ?? '（本次未重新生成）'}
 
-  到 GitHub 仓库 Settings → Secrets and variables → Actions，添加：
-      ANNIV_CRON_URL   = https://<你的域名>/api/cron
-      ANNIV_CRON_TOKEN = 上面那串
+  到 cron-job.org 建一个每 5 分钟的任务：
+      URL    = https://<你的域名>/api/cron
+      方法   = POST
+      Header = Authorization: Bearer <上面那串 token>
 
-  下一步：npm run deploy
+  下一步：
+    1. npm run db:migrate:remote    # 建表（含 users）
+    2. npm run add-user -- --label me   # 创建你自己，会打印登录口令
+    3. npm run deploy
 
 ════════════════════════════════════════════════════════════
 `)

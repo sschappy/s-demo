@@ -3,9 +3,11 @@
  *
  * 给「某一条已保存的订阅」发一条测试推送。
  *
- * 权限模型：必须显式指定 subscriptionId（UUID），不支持「发给全部」。
- * 这样即使端点公开，攻击者也只能给自己订阅的设备推送——而那样毫无意义。
- * 后续 cron 的「发给全部」端点会用 Bearer token 单独保护。
+ * 权限模型：必须显式指定 subscriptionId（UUID），且该订阅必须属于当前登录用户。
+ * 不支持「发给全部」——那样等于把测试端点变成群发器。
+ *
+ * 归属校验为什么重要：不加 owner_id 条件时，登录用户只要拿到别人的
+ * subscriptionId，就能往对方设备推任意内容。
  *
  * 这个端点的唯一目的是验证「服务器 → 推送服务 → 设备」这条链路，
  * 验证通过后可以删掉，也可以在开发模式下保留。
@@ -31,7 +33,7 @@ interface SubscriptionRow {
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const auth = await requireSession(request, env)
-  if (!auth.ok) return fail(auth.reason || '未登录', 401, 'unauthorized')
+  if (!auth.ok || !auth.uid) return fail(auth.reason || '未登录', 401, 'unauthorized')
 
   const body = (await readJson<TestPushBody>(request)) ?? {}
   if (!isNonEmptyString(body.subscriptionId)) {
@@ -44,10 +46,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return fail('服务端未配置 VAPID 密钥', 500, 'vapid_unconfigured')
   }
 
+  // owner_id 条件保证：别人的 subscriptionId 查不到 → 404
   const sub = await env.DB.prepare(
-    'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE id = ?',
+    'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE id = ? AND owner_id = ?',
   )
-    .bind(body.subscriptionId)
+    .bind(body.subscriptionId, auth.uid)
     .first<SubscriptionRow>()
 
   if (!sub) return fail('订阅不存在', 404, 'subscription_not_found')

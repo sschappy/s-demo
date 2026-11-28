@@ -52,8 +52,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   await env.DB.prepare(
-    `INSERT INTO cron_runs (id, started_at, finished_at, picked, sent, failed, refilled)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cron_runs (id, started_at, finished_at, picked, sent, failed, refilled, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       crypto.randomUUID(),
@@ -63,6 +63,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       result.sent,
       result.failed,
       result.refilled,
+      result.skipped > 0 ? `无订阅丢弃 ${result.skipped} 条` : null,
     )
     .run()
     .catch(() => {})

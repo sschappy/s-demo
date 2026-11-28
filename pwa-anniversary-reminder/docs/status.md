@@ -2,9 +2,12 @@
 
 ## 一句话
 
-纪念日提醒 PWA 已完整跑通：登录 → 增删改查 → 农历换算 → 远程推送到 iPhone → 定时自动调度。
+纪念日提醒 PWA 已跑通并改造成**多用户**（≤5 人共享）：口令登录 → 数据按用户隔离 →
+农历换算 → 远程推送到各自 iPhone → 定时自动调度。
 
 线上：https://anniversary-7uy.pages.dev
+
+多用户的设计取舍与安全模型见 **`docs/multi-user.md`**。
 
 ---
 
@@ -100,13 +103,25 @@ GitHub Actions 的 `schedule` 在这个仓库**从未触发过**：
 
 ### 需要你操作
 
-1. **给三条生日加提前量** —— 现在都是 `[0]`（只当天提醒），建议加「提前 3 天」「提前 1 周」
-2. **轮换 Cloudflare API Token** —— `.env.local` 里的那个曾在聊天记录中出现过
+1. **部署多用户版本**（改动较大，见下面「升级步骤」）
+2. **给三条生日加提前量** —— 现在都是 `[0]`（只当天提醒），建议加「提前 3 天」「提前 1 周」
+3. **轮换 Cloudflare API Token** —— `.env.local` 里的那个曾在聊天记录中出现过
+
+### 升级步骤（单用户 → 多用户）
+
+```bash
+npm run db:migrate:remote              # 建 users 表、加 owner_id 列
+npm run add-user -- --label me         # 创建你自己，会打印新口令
+npm run deploy
+```
+
+⚠️ **升级后所有已登录设备会掉线一次**，需要用新口令重新登录。
+这是刻意的：旧 Cookie 里没有用户身份，不能继续用。
+手机上的推送订阅不受影响（subscriptions 表被认领给第一个用户）。
 
 ### 我可以做
 
-3. 清理两条已过期的测试提醒（`测试`、`定时器验证`），需网络恢复
-4. `pwa-anniversary-reminder/` 71 个文件仍是 untracked，要不要提交由你决定
+4. 清理两条已过期的测试提醒（`测试`、`定时器验证`），需网络恢复
 
 ---
 
@@ -116,7 +131,7 @@ GitHub Actions 的 `schedule` 在这个仓库**从未触发过**：
 
 | 项 | 在哪里 |
 |---|---|
-| 登录口令 | `npm run setup` 的终端输出（只显示一次；丢了用 `--rotate LOGIN_PASSPHRASE`） |
+| 登录口令 | 每个用户一份，`npm run add-user` 时打印一次；丢了用 `--reset-pass` |
 | cron token | cron-job.org 任务的 Authorization 头；Cloudflare secret `CRON_TOKEN` |
 | VAPID 公私钥 | Cloudflare Pages secrets |
 | D1 库 | 名为 `anniversary-db`，ID 见 `wrangler.toml`（已 gitignore） |
@@ -126,9 +141,11 @@ GitHub Actions 的 `schedule` 在这个仓库**从未触发过**：
 ## 常用命令
 
 ```bash
-npm run deploy          # 部署（先退出 FastGithub，否则 fetch failed）
-npm run setup           # 生成/更新 secrets
-npm test                # 198 个测试
+npm run deploy              # 部署（先退出 FastGithub，否则 fetch failed）
+npm run setup               # 生成/更新 secrets
+npm run add-user -- --label wife   # 加用户，打印口令一次
+npm run users               # 列出用户
+npm test                    # 229 个测试
 npm run db:migrate:remote   # 应用 D1 迁移
 ```
 

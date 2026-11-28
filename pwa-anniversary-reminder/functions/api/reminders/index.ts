@@ -2,7 +2,7 @@
  * GET  /api/reminders  列出全部提醒
  * POST /api/reminders  新增提醒
  *
- * 需要登录会话。
+ * 需要登录会话。所有操作限定在当前会话所属用户的数据上。
  */
 
 import type { Env } from '../_lib/env'
@@ -14,16 +14,16 @@ import { withNext } from '../_lib/reminder-view'
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const auth = await requireSession(request, env)
-  if (!auth.ok) return fail(auth.reason || '未登录', 401, 'unauthorized')
+  if (!auth.ok || !auth.uid) return fail(auth.reason || '未登录', 401, 'unauthorized')
 
   const nowMs = Date.now()
-  const reminders = await listReminders(env.DB)
+  const reminders = await listReminders(env.DB, auth.uid)
   return json({ ok: true, reminders: reminders.map((r) => withNext(r, nowMs)), nowMs })
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const auth = await requireSession(request, env)
-  if (!auth.ok) return fail(auth.reason || '未登录', 401, 'unauthorized')
+  if (!auth.ok || !auth.uid) return fail(auth.reason || '未登录', 401, 'unauthorized')
 
   const raw = await readJson<unknown>(request)
   const result = validateReminderInput(raw)
@@ -32,6 +32,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const reminder = toReminder(result.value, crypto.randomUUID())
-  await insertReminder(env.DB, reminder)
+  await insertReminder(env.DB, auth.uid, reminder)
   return json({ ok: true, reminder: withNext(reminder, Date.now()) }, 201)
 }

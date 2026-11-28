@@ -64,6 +64,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export interface SessionInfo {
   authenticated: boolean
   configured: boolean
+  /** 已登录时返回当前用户；未登录时缺省 */
+  user?: { id: string; label: string }
 }
 
 export function getSession() {

@@ -33,6 +33,10 @@ Thumbs.db
 # 测试报告
 coverage/
 
+# 数据库导出备份 —— 含全部纪念日与推送订阅 endpoint，绝不进仓库
+backup-*.sql
+*.dump
+
 .dev.vars*
 !.dev.vars.example
 !.env.example

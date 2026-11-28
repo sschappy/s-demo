@@ -5,8 +5,10 @@ import {
   notificationId,
   refill,
   runCron,
+  type DueNotification,
   type PushFn,
   type SchedulerDb,
+  type Subscription,
 } from '../worker/cron'
 import { localDateTimeToUtcMs } from '../shared/dateutil'
 import type { Reminder } from '../shared/types'
@@ -22,6 +24,8 @@ const local = (y: number, m: number, d: number, h = 9, min = 0) =>
  */
 class MemoryDb implements SchedulerDb {
   reminders: Reminder[] = []
+  /** reminderId → ownerId。真实库里在 reminders.owner_id 上，这里单独存 */
+  owners = new Map<string, string>()
   notifications = new Map<
     string,
     {
@@ -35,15 +39,21 @@ class MemoryDb implements SchedulerDb {
       lastError: string | null
     }
   >()
-  subscriptions: Array<{ id: string; endpoint: string; p256dh: string; auth: string }> = [
-    { id: 's1', endpoint: 'https://push.example/1', p256dh: 'pk1', auth: 'a1' },
+  subscriptions: Subscription[] = [
+    { id: 's1', ownerId: 'u1', endpoint: 'https://push.example/1', p256dh: 'pk1', auth: 'a1' },
   ]
+
+  /** 设置提醒并默认归给 u1，省去每个用例都写 owners */
+  setReminders(reminders: Reminder[], ownerId = 'u1'): void {
+    this.reminders = reminders
+    for (const r of reminders) this.owners.set(r.id, ownerId)
+  }
 
   async listActiveReminders(): Promise<Reminder[]> {
     return this.reminders.filter((r) => r.active)
   }
 
-  async existingKeys(_reminderId: string, fromMs: number, toMs: number): Promise<Set<string>> {
+  async existingKeysForAll(fromMs: number, toMs: number): Promise<Set<string>> {
     const set = new Set<string>()
     for (const n of this.notifications.values()) {
       if (n.fireAtMs >= fromMs && n.fireAtMs <= toMs + 86400000) {
@@ -73,7 +83,7 @@ class MemoryDb implements SchedulerDb {
     }
   }
 
-  async claimDueNotifications(nowMs: number, limit: number) {
+  async claimDueNotifications(nowMs: number, limit: number): Promise<DueNotification[]> {
     const due = [...this.notifications.values()]
       .filter((n) => n.sentAt === null && n.fireAtMs <= nowMs)
       .sort((a, b) => a.fireAtMs - b.fireAtMs)
@@ -83,6 +93,7 @@ class MemoryDb implements SchedulerDb {
       reminderId: n.reminderId,
       occurrenceAtMs: n.occurrenceAtMs,
       advanceMinutes: n.advanceMinutes,
+      ownerId: this.owners.get(n.reminderId) ?? 'u1',
     }))
   }
 
@@ -103,8 +114,8 @@ class MemoryDb implements SchedulerDb {
     this.subscriptions = this.subscriptions.filter((s) => s.endpoint !== endpoint)
   }
 
-  async listSubscriptions() {
-    return this.subscriptions
+  async listSubscriptions(ownerId: string): Promise<Subscription[]> {
+    return this.subscriptions.filter((s) => s.ownerId === ownerId)
   }
 }
 
@@ -232,7 +243,7 @@ describe('dispatch 推送', () => {
   it('410 订阅被删除，且不重复删除', async () => {
     const db = new MemoryDb()
     db.subscriptions = [
-      { id: 's1', endpoint: 'https://push.example/gone', p256dh: 'p', auth: 'a' },
+      { id: 's1', ownerId: 'u1', endpoint: 'https://push.example/gone', p256dh: 'p', auth: 'a' },
     ]
     db.reminders = [makeReminder()]
     await refill(db, { nowMs: local(2025, 5, 1) })
@@ -246,8 +257,8 @@ describe('dispatch 推送', () => {
   it('一个订阅成功即算成功', async () => {
     const db = new MemoryDb()
     db.subscriptions = [
-      { id: 's1', endpoint: 'https://push.example/bad', p256dh: 'p', auth: 'a' },
-      { id: 's2', endpoint: 'https://push.example/good', p256dh: 'p', auth: 'a' },
+      { id: 's1', ownerId: 'u1', endpoint: 'https://push.example/bad', p256dh: 'p', auth: 'a' },
+      { id: 's2', ownerId: 'u1', endpoint: 'https://push.example/good', p256dh: 'p', auth: 'a' },
     ]
     db.reminders = [makeReminder()]
     await refill(db, { nowMs: local(2025, 5, 1) })
@@ -272,14 +283,136 @@ describe('dispatch 推送', () => {
     expect(n.lastError).toBe('server down')
   })
 
-  it('无订阅时不推送但也不崩溃', async () => {
+  it('无订阅的通知被丢弃（计入 skipped，不重复尝试）', async () => {
     const db = new MemoryDb()
     db.subscriptions = []
     db.reminders = [makeReminder()]
     await refill(db, { nowMs: local(2025, 5, 1) })
     const r = await dispatchDueWithMeta(db, okPush, { nowMs: local(2025, 6, 1, 9, 1) }, () => null)
     expect(r.sent).toBe(0)
-    expect(r.failed).toBe(1)
+    expect(r.failed).toBe(0)
+    expect(r.skipped).toBe(1)
+    // 关键：必须被消费掉。留在待发送里会每轮占满 batchSize，
+    // 把其他用户的新通知饿死。
+    const again = await dispatchDueWithMeta(
+      db,
+      okPush,
+      { nowMs: local(2025, 6, 1, 9, 6) },
+      () => null,
+    )
+    expect(again.picked).toBe(0)
+  })
+})
+
+/**
+ * 跨用户推送隔离 —— 本项目最严重的一类 bug 的回归测试。
+ *
+ * 曾经的实现是「取全部订阅，对每条通知遍历全部订阅推送」。
+ * 单用户时看不出问题，多用户时 A 的纪念日会弹到 B 的手机上。
+ */
+describe('跨用户推送隔离', () => {
+  it('只推给通知所属用户的订阅，不碰其他用户', async () => {
+    const db = new MemoryDb()
+    // u1 和 u2 各有一条订阅
+    db.subscriptions = [
+      { id: 's1', ownerId: 'u1', endpoint: 'https://push.example/u1', p256dh: 'p', auth: 'a' },
+      { id: 's2', ownerId: 'u2', endpoint: 'https://push.example/u2', p256dh: 'p', auth: 'a' },
+    ]
+    // 只有 u2 的提醒到期
+    db.reminders = [makeReminder({ id: 'r-u2', title: 'u2 的生日' })]
+    db.owners.set('r-u2', 'u2')
+
+    await refill(db, { nowMs: local(2025, 5, 1) })
+
+    const pushedTo: string[] = []
+    const push: PushFn = async (sub) => {
+      pushedTo.push(sub.endpoint)
+      return { ok: true }
+    }
+
+    await dispatchDueWithMeta(db, push, { nowMs: local(2025, 6, 1, 9, 1) }, () => null)
+
+    expect(pushedTo).toEqual(['https://push.example/u2'])
+    expect(pushedTo).not.toContain('https://push.example/u1')
+  })
+
+  it('两个用户的提醒在同一次 cron 中各自发给各自的设备', async () => {
+    const db = new MemoryDb()
+    db.subscriptions = [
+      { id: 's1', ownerId: 'u1', endpoint: 'https://push.example/u1', p256dh: 'p', auth: 'a' },
+      { id: 's2', ownerId: 'u2', endpoint: 'https://push.example/u2', p256dh: 'p', auth: 'a' },
+    ]
+    db.reminders = [
+      makeReminder({ id: 'r1', title: 'A 的纪念日' }),
+      makeReminder({ id: 'r2', title: 'B 的纪念日' }),
+    ]
+    db.owners.set('r1', 'u1')
+    db.owners.set('r2', 'u2')
+
+    await refill(db, { nowMs: local(2025, 5, 1) })
+
+    const deliveries: Array<{ endpoint: string; title: string }> = []
+    const push: PushFn = async (sub, payload) => {
+      deliveries.push({ endpoint: sub.endpoint, title: payload.title })
+      return { ok: true }
+    }
+
+    await dispatchDueWithMeta(db, push, { nowMs: local(2025, 6, 1, 9, 1) }, (rid) => ({
+      title: rid === 'r1' ? 'A 的纪念日' : 'B 的纪念日',
+      lunarLabel: null,
+      localDate: '2025-06-01',
+    }))
+
+    // 每条提醒只应出现在它主人的设备上
+    expect(deliveries).toHaveLength(2)
+    expect(deliveries.find((d) => d.title === 'A 的纪念日')?.endpoint).toBe(
+      'https://push.example/u1',
+    )
+    expect(deliveries.find((d) => d.title === 'B 的纪念日')?.endpoint).toBe(
+      'https://push.example/u2',
+    )
+  })
+
+  it('无订阅用户的通知被丢弃，不会让其他用户饿死', async () => {
+    const db = new MemoryDb()
+    // u1 没有任何订阅；u2 有
+    db.subscriptions = [
+      { id: 's2', ownerId: 'u2', endpoint: 'https://push.example/u2', p256dh: 'p', auth: 'a' },
+    ]
+    db.reminders = [
+      // u1 的提醒时间更早，会被先捞出来
+      makeReminder({ id: 'r1', timeOfDay: '08:00' }),
+      makeReminder({ id: 'r2', timeOfDay: '09:00' }),
+    ]
+    db.owners.set('r1', 'u1')
+    db.owners.set('r2', 'u2')
+
+    await refill(db, { nowMs: local(2025, 5, 1) })
+
+    const pushedTo: string[] = []
+    const push: PushFn = async (sub) => {
+      pushedTo.push(sub.endpoint)
+      return { ok: true }
+    }
+
+    // batchSize=1 时，如果 u1 的通知不被消费，u2 永远轮不到
+    const first = await dispatchDueWithMeta(
+      db,
+      push,
+      { nowMs: local(2025, 6, 1, 9, 1), batchSize: 1 },
+      () => null,
+    )
+    expect(first.skipped).toBe(1)
+    expect(pushedTo).toHaveLength(0)
+
+    const second = await dispatchDueWithMeta(
+      db,
+      push,
+      { nowMs: local(2025, 6, 1, 9, 1), batchSize: 1 },
+      () => null,
+    )
+    expect(second.sent).toBe(1)
+    expect(pushedTo).toEqual(['https://push.example/u2'])
   })
 })
 

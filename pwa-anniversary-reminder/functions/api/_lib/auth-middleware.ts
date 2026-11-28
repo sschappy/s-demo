@@ -1,22 +1,23 @@
 /**
  * 鉴权中间件。
  *
- * 权限模型（这个应用是单人用的）：
- *   - 阅读/修改自己的纪念日、订阅推送 → 需要会话（登录后拿到的签名 Cookie）
- *   - cron 端点 → 需要 Bearer token（只有 GitHub Actions 知道）
+ * 权限模型（多用户）：
+ *   - 阅读/修改自己的纪念日、订阅推送 → 需要会话，且会话必须带 uid
+ *   - cron 端点 → 需要 Bearer token
  *
- * 为什么订阅也要登录：
- *   订阅表里存的是 endpoint（一个能向该设备发推送的地址）。
- *   如果谁都能写，攻击者可以把自己的订阅塞进库，然后……其实也拿不到推送，
- *   因为推送内容是所有订阅共享的。真正的风险是「谁能看到有哪些设备订阅了」，
- *   以及「攻击者能不能塞无效订阅让 cron 反复失败」。所以仍然要求登录。
+ * 关键变化：requireSession 现在返回 uid。
+ * 所有业务代码必须用这个 uid 作为 ownerId 过滤数据，
+ * 绝不能直接 execute 不带 ownerId 的查询。
  */
 
 import { COOKIE_NAME, readCookie, verifySessionCookie } from './session'
+import { getUser } from './users-repo'
 import type { Env } from './env'
 
 export interface AuthResult {
   ok: boolean
+  /** 已登录用户 id。ok 为 true 时必然非空 */
+  uid?: string
   reason?: string
 }
 
@@ -25,7 +26,17 @@ function sessionSecret(env: Env): string | null {
   return env.SESSION_SECRET || null
 }
 
-/** 校验会话 Cookie */
+/**
+ * 校验会话 Cookie，成功时带回用户 id。
+ *
+ * 除签名与过期外，还会查一次用户状态。
+ * 为什么必须查：签名 Cookie 一旦签发就固定有效 30 天，
+ * 若只验签名，被停用的用户仍能用旧 Cookie 访问全部接口——
+ * 「停用」就成了只影响前端显示的空操作。
+ *
+ * 代价是每个请求多一次 D1 查询。D1 读延迟在个位数毫秒，
+ * 相对「停用不生效」这种安全问题，值得。
+ */
 export async function requireSession(
   request: Request,
   env: Env,
@@ -35,8 +46,14 @@ export async function requireSession(
   if (!secret) return { ok: false, reason: '服务端未配置 SESSION_SECRET' }
 
   const cookie = readCookie(request.headers.get('cookie'), COOKIE_NAME)
-  const valid = await verifySessionCookie(cookie, secret, nowMs)
-  return valid ? { ok: true } : { ok: false, reason: '未登录或会话已过期' }
+  const payload = await verifySessionCookie(cookie, secret, nowMs)
+  if (!payload) return { ok: false, reason: '未登录或会话已过期' }
+
+  const user = await getUser(env.DB, payload.uid)
+  if (!user) return { ok: false, reason: '用户不存在' }
+  if (user.disabled) return { ok: false, reason: '账号已停用' }
+
+  return { ok: true, uid: payload.uid }
 }
 
 /**

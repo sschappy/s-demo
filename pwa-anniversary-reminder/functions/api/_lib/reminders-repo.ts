@@ -5,6 +5,12 @@
  *   - 行格式转换只写一次，不会出现「这里 camelCase 那里 snake_case」
  *   - 换存储（比如将来加缓存）只改这一个文件
  *   - 业务代码里看不到 SQL 字符串拼接
+ *
+ * 多用户约束（重要）：
+ *   除内部调试用的 countReminders 外，每个函数都必须带 ownerId。
+ *   这是「数据隔离」的唯一保证——没有数据库层面的行级权限，
+ *   完全靠这里每一条 WHERE 都写对。改动这个文件时必须检查：
+ *   每一个查询是否都有 owner_id 条件。
  */
 
 import type { Reminder } from '../../../shared/types'
@@ -64,32 +70,53 @@ const SELECT_COLUMNS = `
   advance_minutes, active, created_at, updated_at
 `
 
-export async function listReminders(db: D1Database): Promise<Reminder[]> {
+/** 列出某个用户的全部提醒 */
+export async function listReminders(db: D1Database, ownerId: string): Promise<Reminder[]> {
   const { results } = await db
-    .prepare(`SELECT ${SELECT_COLUMNS} FROM reminders ORDER BY active DESC, created_at ASC`)
+    .prepare(
+      `SELECT ${SELECT_COLUMNS} FROM reminders
+       WHERE owner_id = ?
+       ORDER BY active DESC, created_at ASC`,
+    )
+    .bind(ownerId)
     .all<ReminderRow>()
   return results.map(rowToReminder)
 }
 
-export async function getReminder(db: D1Database, id: string): Promise<Reminder | null> {
+/**
+ * 取单条，但必须是该用户的。
+ *
+ * 条件里同时带 id 和 owner_id：别人的 id 查不到，返回 null。
+ * 调用方随后返回 404 —— 而不是 403，避免泄露「这个 id 确实存在」。
+ */
+export async function getReminder(
+  db: D1Database,
+  ownerId: string,
+  id: string,
+): Promise<Reminder | null> {
   const row = await db
-    .prepare(`SELECT ${SELECT_COLUMNS} FROM reminders WHERE id = ?`)
-    .bind(id)
+    .prepare(`SELECT ${SELECT_COLUMNS} FROM reminders WHERE id = ? AND owner_id = ?`)
+    .bind(id, ownerId)
     .first<ReminderRow>()
   return row ? rowToReminder(row) : null
 }
 
-export async function insertReminder(db: D1Database, reminder: Reminder): Promise<void> {
+export async function insertReminder(
+  db: D1Database,
+  ownerId: string,
+  reminder: Reminder,
+): Promise<void> {
   await db
     .prepare(
       `INSERT INTO reminders (
-        id, title, note, calendar_type, year, month, day,
+        id, owner_id, title, note, calendar_type, year, month, day,
         repeat_type, repeat_interval, time_of_day, timezone,
         advance_minutes, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       reminder.id,
+      ownerId,
       reminder.title,
       reminder.note,
       reminder.calendarType,
@@ -108,8 +135,10 @@ export async function insertReminder(db: D1Database, reminder: Reminder): Promis
     .run()
 }
 
+/** 更新。WHERE 带 owner_id，别人的数据改不动（返回 false） */
 export async function updateReminder(
   db: D1Database,
+  ownerId: string,
   id: string,
   input: ReminderInput,
   updatedAt: string,
@@ -120,7 +149,7 @@ export async function updateReminder(
         title = ?, note = ?, calendar_type = ?, year = ?, month = ?, day = ?,
         repeat_type = ?, repeat_interval = ?, time_of_day = ?, timezone = ?,
         advance_minutes = ?, active = ?, updated_at = ?
-      WHERE id = ?`,
+      WHERE id = ? AND owner_id = ?`,
     )
     .bind(
       input.title,
@@ -137,13 +166,22 @@ export async function updateReminder(
       input.active ? 1 : 0,
       updatedAt,
       id,
+      ownerId,
     )
     .run()
   return (res.meta?.changes ?? 0) > 0
 }
 
-export async function deleteReminder(db: D1Database, id: string): Promise<boolean> {
-  const res = await db.prepare('DELETE FROM reminders WHERE id = ?').bind(id).run()
+/** 删除。同样限制在本人数据上 */
+export async function deleteReminder(
+  db: D1Database,
+  ownerId: string,
+  id: string,
+): Promise<boolean> {
+  const res = await db
+    .prepare('DELETE FROM reminders WHERE id = ? AND owner_id = ?')
+    .bind(id, ownerId)
+    .run()
   return (res.meta?.changes ?? 0) > 0
 }
 
@@ -153,16 +191,32 @@ export async function deleteReminder(db: D1Database, id: string): Promise<boolea
  * 什么时候需要：修改了提醒的时间/重复规则后，旧的排班已经失效，
  * 必须清掉未发的，否则会按旧规则推错时间。
  * 已发送的（sent_at 非空）保留，作为推送历史。
+ *
+ * 这里不需要 owner_id：调用方拿到 reminderId 之前已经通过了
+ * getReminder 的归属校验，且 notifications 只按 reminder_id 关联。
+ * 为防御起见仍加子查询限定，避免传入别人的 reminderId 时误删。
  */
-export async function purgePendingNotifications(db: D1Database, reminderId: string): Promise<number> {
+export async function purgePendingNotifications(
+  db: D1Database,
+  ownerId: string,
+  reminderId: string,
+): Promise<number> {
   const res = await db
-    .prepare('DELETE FROM notifications WHERE reminder_id = ? AND sent_at IS NULL')
-    .bind(reminderId)
+    .prepare(
+      `DELETE FROM notifications
+       WHERE reminder_id = ? AND sent_at IS NULL
+         AND reminder_id IN (SELECT id FROM reminders WHERE id = ? AND owner_id = ?)`,
+    )
+    .bind(reminderId, reminderId, ownerId)
     .run()
   return res.meta?.changes ?? 0
 }
 
-export async function countReminders(db: D1Database): Promise<number> {
-  const row = await db.prepare('SELECT count(*) AS n FROM reminders').first<{ n: number }>()
+/** 仅用于诊断，不参与业务权限 */
+export async function countReminders(db: D1Database, ownerId: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT count(*) AS n FROM reminders WHERE owner_id = ?')
+    .bind(ownerId)
+    .first<{ n: number }>()
   return row?.n ?? 0
 }

@@ -16,7 +16,9 @@
     "db:migrate:local": "wrangler d1 migrations apply anniversary-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply anniversary-db --remote",
     "setup": "node scripts/setup.mjs",
-    "vapid": "node scripts/gen-vapid.mjs --apply"
+    "vapid": "node scripts/gen-vapid.mjs --apply",
+    "add-user": "node scripts/add-user.mjs",
+    "users": "node scripts/add-user.mjs --list"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "^2.0.0",

@@ -1,17 +1,27 @@
 /**
- * 单用户鉴权：口令登录 + HMAC 签名 Cookie。
+ * 会话：口令登录 + HMAC 签名 Cookie。
  *
  * 为什么不用 Cloudflare Access：Access 在「添加到主屏幕」的独立窗口里
- * OAuth 跳转与 Cookie 持久化有摩擦，会话过期后体验很差。单人应用自己实现
- * 一个 30 行的签名 Cookie 更可控。
+ * OAuth 跳转与 Cookie 持久化有摩擦，会话过期后体验很差。自己实现
+ * 一个签名 Cookie 更可控。
  *
  * Cookie 结构：<base64url(payload)>.<base64url(hmac)>
- * payload = { exp: 过期时间戳 }
+ * payload = { uid: 用户 id, exp: 过期时间戳 }
+ *
+ * uid 必须进 payload：多用户下服务端要能从 Cookie 反推「这是谁」，
+ * 才能按归属过滤数据。少了它，所有人都只能共享同一份数据。
  */
 
 const COOKIE_NAME = 'anniv_session'
 /** 会话有效期：30 天 */
 const SESSION_TTL_MS = 30 * 86400000
+
+export interface SessionPayload {
+  /** 用户 id */
+  uid: string
+  /** 过期时间戳（毫秒） */
+  exp: number
+}
 
 function b64urlEncode(bytes: Uint8Array): string {
   let bin = ''
@@ -46,23 +56,32 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 /** 生成会话 Cookie 值 */
-export async function createSessionCookie(secret: string, nowMs: number): Promise<string> {
-  const payload = JSON.stringify({ exp: nowMs + SESSION_TTL_MS })
+export async function createSessionCookie(
+  secret: string,
+  nowMs: number,
+  userId: string,
+): Promise<string> {
+  const payload = JSON.stringify({ uid: userId, exp: nowMs + SESSION_TTL_MS })
   const payloadB64 = b64urlEncode(new TextEncoder().encode(payload))
   const key = await hmacKey(secret)
   const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64))
   return `${payloadB64}.${b64urlEncode(new Uint8Array(sig))}`
 }
 
-/** 校验会话 Cookie，返回是否有效 */
+/**
+ * 校验会话 Cookie。
+ *
+ * 成功返回 payload（含 uid），任何异常一律返回 null。
+ * 签名无效、过期、格式错、缺 uid —— 全部当作未登录。
+ */
 export async function verifySessionCookie(
   cookieValue: string | null,
   secret: string,
   nowMs: number,
-): Promise<boolean> {
-  if (!cookieValue) return false
+): Promise<SessionPayload | null> {
+  if (!cookieValue) return null
   const dot = cookieValue.lastIndexOf('.')
-  if (dot <= 0) return false
+  if (dot <= 0) return null
   const payloadB64 = cookieValue.slice(0, dot)
   const sigB64 = cookieValue.slice(dot + 1)
 
@@ -78,18 +97,23 @@ export async function verifySessionCookie(
       new TextEncoder().encode(payloadB64),
     )
   } catch {
-    return false
+    return null
   }
-  if (!valid) return false
+  if (!valid) return null
 
+  let payload: unknown
   try {
-    const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(payloadB64))) as {
-      exp?: unknown
-    }
-    return typeof payload.exp === 'number' && payload.exp > nowMs
+    payload = JSON.parse(new TextDecoder().decode(b64urlDecode(payloadB64)))
   } catch {
-    return false
+    return null
   }
+  if (typeof payload !== 'object' || payload === null) return null
+
+  const { uid, exp } = payload as { uid?: unknown; exp?: unknown }
+  if (typeof uid !== 'string' || !uid) return null
+  if (typeof exp !== 'number' || exp <= nowMs) return null
+
+  return { uid, exp }
 }
 
 /** 从 Cookie 头中取出指定名字的值 */
@@ -125,7 +149,7 @@ export function buildClearCookie(secure: boolean): string {
 
 export { COOKIE_NAME }
 
-/** 常量时间比较口令 */
+/** 常量时间比较口令（仅用于 cron token 这类等长密钥比较） */
 export function passphraseMatches(input: string, expected: string): boolean {
   return timingSafeEqual(input, expected)
 }

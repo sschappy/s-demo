@@ -1,9 +1,24 @@
 # 更新与部署说明
 
-## 部署
+## 首次部署顺序
+
+多用户版本比单用户版本多两步，顺序不能颠倒：
 
 ```bash
 cd D:/code/s-demo/pwa-anniversary-reminder
+
+npm run setup                 # 生成 SESSION_SECRET / CRON_TOKEN / VAPID
+npm run db:migrate:remote     # 建表（含 users）
+npm run add-user -- --label me   # 创建你自己，打印登录口令
+npm run deploy
+```
+
+`add-user` 创建第一个用户时，会把旧版本遗留的无主数据
+（`owner_id IS NULL` 的提醒与订阅）划给该用户。
+
+## 日常部署
+
+```bash
 npm run deploy
 ```
 
@@ -13,6 +28,23 @@ npm run deploy
 后者会把项目当成 Worker 部署到 `xxx.workers.dev`，而本机网络无法访问该域名。
 如果 `package.json` 的 deploy 脚本被改回 `wrangler deploy`，部署会失败并自动生成
 `wrangler.jsonc` 和 `dist/wrangler.json`，后者还会被公开上传。
+
+## 用户管理
+
+```bash
+npm run users                              # 列出所有用户
+npm run add-user -- --label wife            # 新增，打印口令一次
+npm run add-user -- --label wife --reset-pass   # 重设口令
+npm run add-user -- --label wife --disable  # 停用（保留数据）
+npm run add-user -- --label wife --enable   # 重新启用
+```
+
+默认写远程 D1，加 `--local` 只改本地开发副本。
+
+**停用立即生效**：每次 API 请求都会查一次用户状态，
+被停用的人手里的旧 Cookie 会在下一次请求时被拒绝，不用等 Cookie 过期。
+
+**口令不可找回**：D1 里存的是 PBKDF2 哈希。丢了只能 `--reset-pass`。
 
 ## 部署后如何让 iPhone 上的 PWA 更新
 

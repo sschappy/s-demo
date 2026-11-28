@@ -13,9 +13,13 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string
   VAPID_PUBLIC_KEY?: string
   VAPID_SUBJECT?: string
-  /** 登录口令（明文比对，单人应用够用） */
-  LOGIN_PASSPHRASE?: string
-  /** 会话 Cookie 的 HMAC 密钥，建议 32 字节随机串 */
+  /**
+   * 会话 Cookie 的 HMAC 密钥，建议 32 字节随机串。
+   *
+   * 注意：多用户版本已不再有全局 LOGIN_PASSPHRASE。
+   * 口令以 PBKDF2 哈希存在 users 表里（见 shared/passphrase.ts）。
+   * 旧部署残留的 LOGIN_PASSPHRASE 环境变量会被忽略，可以删掉。
+   */
   SESSION_SECRET?: string
   /** cron 端点的 Bearer token */
   CRON_TOKEN?: string

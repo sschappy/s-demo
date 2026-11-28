@@ -3,6 +3,12 @@
  *
  * 与运行时解耦：这里只依赖一个最小的数据库接口，既能在 Worker 里用 D1，
  * 也能在测试里用内存实现，便于把最容易出错的部分测透。
+ *
+ * 多用户约束（重要）：
+ *   推送必须只发给「这条通知所属用户」的订阅。
+ *   曾经的实现是「取全部订阅，对每条通知遍历全部订阅推送」，
+ *   单用户时没问题，多用户时会把 A 的纪念日弹到 B 的手机上。
+ *   现在 claimDueNotifications 带出 ownerId，listSubscriptions 按 owner 取。
  */
 
 import { formatAdvanceLabel, materializeNotifications } from '../shared/schedule'
@@ -10,12 +16,39 @@ import { utcMsToLocalDateTime } from '../shared/dateutil'
 import { DEFAULT_LUNAR_OPTIONS, formatLunarLabel, solarToLunar } from '../shared/lunar'
 import type { Reminder } from '../shared/types'
 
+/** 一条待推送通知，带归属人 */
+export interface DueNotification {
+  id: string
+  reminderId: string
+  occurrenceAtMs: number
+  advanceMinutes: number
+  /** 归属用户 id。派发时据此选择订阅 */
+  ownerId: string
+}
+
+/** 推送订阅，带归属人 */
+export interface Subscription {
+  id: string
+  ownerId: string
+  endpoint: string
+  p256dh: string
+  auth: string
+}
+
 /** 数据库抽象：只暴露调度需要的几条语句 */
 export interface SchedulerDb {
   /** 取出所有活跃提醒 */
   listActiveReminders(): Promise<Reminder[]>
-  /** 某个提醒在 [from, to] 内已存在的通知键（reminderId|occurrenceAt|advance） */
-  existingKeys(reminderId: string, fromMs: number, toMs: number): Promise<Set<string>>
+  /**
+   * 一次性取出窗口内所有提醒已有的通知键。
+   *
+   * 为什么是批量而不是按提醒逐条查：
+   *   Workers 免费版单次调用子请求上限 50。
+   *   一条提醒一次查询时，5 个用户各 10 条提醒就是 50 次查询，
+   *   加派发阶段直接超限，整个 cron 会失败。
+   *   这里一次查询取回全部，用 Set 在内存里比对。
+   */
+  existingKeysForAll(fromMs: number, toMs: number): Promise<Set<string>>
   insertNotifications(
     rows: Array<{
       id: string
@@ -25,25 +58,16 @@ export interface SchedulerDb {
       fireAtMs: number
     }>,
   ): Promise<void>
-  /** 取 fire_at <= now 且未发送的通知 */
-  claimDueNotifications(
-    nowMs: number,
-    limit: number,
-  ): Promise<
-    Array<{
-      id: string
-      reminderId: string
-      occurrenceAtMs: number
-      advanceMinutes: number
-    }>
-  >
+  /** 取 fire_at <= now 且未发送的通知，带归属人 */
+  claimDueNotifications(nowMs: number, limit: number): Promise<DueNotification[]>
   /** 标记已发送 */
   markSent(id: string, sentAtMs: number): Promise<void>
   /** 标记失败（累加 attempts，记录错误） */
   markFailed(id: string, error: string): Promise<void>
   /** 删除失效订阅 */
   deleteSubscription(endpoint: string): Promise<void>
-  listSubscriptions(): Promise<Array<{ id: string; endpoint: string; p256dh: string; auth: string }>>
+  /** 取某个用户的全部订阅 */
+  listSubscriptions(ownerId: string): Promise<Subscription[]>
 }
 
 export type PushFn = (
@@ -82,6 +106,8 @@ export interface CronResult {
   picked: number
   sent: number
   failed: number
+  /** 用户没有任何订阅而被丢弃的通知数（计入已发送，不重复尝试） */
+  skipped: number
   goneSubscriptions: number
 }
 
@@ -97,7 +123,7 @@ export function notificationId(
 /**
  * 补货：确保每条活跃提醒在未来 refillDays 天内的通知都已入库。
  *
- * 幂等：先用 existingKeys 查出已存在的键，只插入缺失的。
+ * 幂等：先用 existingKeysForAll 查出窗口内已存在的键，只插入缺失的。
  * 即使两个 cron 并发执行，数据库层还有 UNIQUE 约束兜底。
  *
  * 关键：起点不是 now，而是 now - lookbackMs。
@@ -115,10 +141,11 @@ export async function refill(
   const maxReminders = options.maxRefillReminders ?? 50
 
   const reminders = (await db.listActiveReminders()).slice(0, maxReminders)
+  // 一次查询拿到窗口内全部已有键，替代原先的「每条提醒一次查询」
+  const existing = await db.existingKeysForAll(from, horizon)
   let inserted = 0
 
   for (const reminder of reminders) {
-    const existing = await db.existingKeys(reminder.id, from, horizon)
     const candidates = materializeNotifications(reminder, from, horizon, DEFAULT_LUNAR_OPTIONS)
     const missing = candidates.filter(
       (c) => !existing.has(`${c.reminderId}|${c.occurrenceAtMs}|${c.advanceMinutes}`),
@@ -144,10 +171,11 @@ export async function refill(
  * 取出到期通知并推送。
  *
  * 流程：
- *   1. claimDueNotifications 取最多 batchSize 条
- *   2. 逐条推送给所有订阅
- *   3. 只要有任一订阅成功即标记已发送（避免重复打扰）
- *   4. gone 的订阅立即删除
+ *   1. claimDueNotifications 取最多 batchSize 条（每条带 ownerId）
+ *   2. 按 ownerId 分组订阅：一个用户只取一次订阅，不重复查库
+ *   3. 逐条推给「该通知所属用户」的订阅
+ *   4. 只要有任一订阅成功即标记已发送（避免重复打扰）
+ *   5. gone 的订阅立即删除
  *
  * @param getMeta 按 (提醒 id, 发生时刻) 取文案元信息；返回 null 时用兜底文案
  */
@@ -162,16 +190,22 @@ export async function dispatchDueWithMeta(
 
   const due = await db.claimDueNotifications(now, batchSize)
   if (due.length === 0) {
-    return { picked: 0, sent: 0, failed: 0, goneSubscriptions: 0 }
+    return { picked: 0, sent: 0, failed: 0, skipped: 0, goneSubscriptions: 0 }
   }
 
-  const subscriptions = await db.listSubscriptions()
-  if (subscriptions.length === 0) {
-    return { picked: due.length, sent: 0, failed: due.length, goneSubscriptions: 0 }
+  // 按用户缓存订阅，避免同一次 cron 里对同一用户重复查询
+  const subsByOwner = new Map<string, Subscription[]>()
+  async function subsOf(ownerId: string): Promise<Subscription[]> {
+    const cached = subsByOwner.get(ownerId)
+    if (cached) return cached
+    const list = await db.listSubscriptions(ownerId)
+    subsByOwner.set(ownerId, list)
+    return list
   }
 
   let sent = 0
   let failed = 0
+  let skipped = 0
   let goneSubscriptions = 0
 
   for (const item of due) {
@@ -181,6 +215,24 @@ export async function dispatchDueWithMeta(
     const body = meta
       ? `${advanceLabel} · ${meta.localDate}${meta.lunarLabel ? `（${meta.lunarLabel}）` : ''}`
       : advanceLabel
+
+    // 关键：只取这条通知所属用户的订阅
+    const subscriptions = await subsOf(item.ownerId)
+    if (subscriptions.length === 0) {
+      // 该用户此刻没有任何设备订阅。
+      //
+      // 必须把这条通知消费掉，不能留在「待发送」里：
+      // claimDueNotifications 按 fire_at 升序取，滞留的行会每 5 分钟
+      // 被重新捞出来，占满 batchSize 名额，导致其他用户的新通知被饿死。
+      //
+      // 为什么直接标记已发送而不是累计失败：纪念日提醒的内容是
+      // 「今天/几天后」这种时效性文案，过了就没有意义。用户之后
+      // 开启推送时，refill 会把未来的发生重新物化成新通知。
+      // 所以这条确实可以丢弃。
+      await db.markSent(item.id, now)
+      skipped++
+      continue
+    }
 
     let anySuccess = false
     let lastError = ''
@@ -209,7 +261,7 @@ export async function dispatchDueWithMeta(
     }
   }
 
-  return { picked: due.length, sent, failed, goneSubscriptions }
+  return { picked: due.length, sent, failed, skipped, goneSubscriptions }
 }
 
 export interface ReminderMeta {

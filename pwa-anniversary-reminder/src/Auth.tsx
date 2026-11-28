@@ -54,8 +54,8 @@ export function LoginView({ onSuccess }: { onSuccess: () => void }) {
 /**
  * 首次配置引导。
  *
- * 什么时候出现：服务端没配 LOGIN_PASSPHRASE / SESSION_SECRET。
- * 这时任何口令都登不进去，必须先在 Cloudflare 上配 secret。
+ * 什么时候出现：服务端没有 SESSION_SECRET，或 users 表里还没有任何用户。
+ * 这两种情况下任何口令都登不进去，必须先在 Cloudflare 上配 secret / 建用户。
  */
 export function UnconfiguredView() {
   return (
@@ -66,11 +66,13 @@ export function UnconfiguredView() {
       </header>
 
       <div className="hint">
-        <strong>服务端缺少必需的密钥</strong>
-        <p>在项目目录下运行以下命令，然后重新部署：</p>
-        <pre className="code-block">{`npm run setup`}</pre>
+        <strong>服务端还没准备好</strong>
+        <p>在项目目录下运行（需要有 Cloudflare 凭据）：</p>
+        <pre className="code-block">{`npm run setup
+npm run db:migrate:remote
+npm run add-user -- --label me`}</pre>
         <p className="hint-note">
-          它会生成登录口令、会话密钥、cron token，并写入 Cloudflare Pages secret。
+          setup 生成会话密钥与 VAPID 密钥；add-user 会创建一个账号并打印登录口令。
         </p>
       </div>
     </div>
@@ -80,7 +82,7 @@ export function UnconfiguredView() {
 /** 应用外壳：检查会话状态 */
 export function AppShell({ children }: { children?: React.ReactNode }) {
   const [state, setState] = useState<'loading' | 'login' | 'ready' | 'unconfigured'>('loading')
-  const [loggedIn, setLoggedIn] = useState(false)
+  const [userLabel, setUserLabel] = useState<string | null>(null)
 
   useEffect(() => {
     getSession()
@@ -89,7 +91,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
           setState('unconfigured')
           return
         }
-        setLoggedIn(s.authenticated)
+        setUserLabel(s.user?.label ?? null)
         setState(s.authenticated ? 'ready' : 'login')
       })
       .catch(() => setState('login'))
@@ -109,7 +111,10 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     return (
       <LoginView
         onSuccess={() => {
-          setLoggedIn(true)
+          // 登录后重新拉一次，拿到用户名用于展示
+          getSession()
+            .then((s) => setUserLabel(s.user?.label ?? null))
+            .catch(() => {})
           setState('ready')
         }}
       />
@@ -119,17 +124,24 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   return (
     <>
       {children}
-      {loggedIn && <LogoutButton onDone={() => { setLoggedIn(false); setState('login') }} />}
+      <LogoutButton
+        label={userLabel}
+        onDone={() => {
+          setUserLabel(null)
+          setState('login')
+        }}
+      />
     </>
   )
 }
 
-function LogoutButton({ onDone }: { onDone: () => void }) {
+function LogoutButton({ label, onDone }: { label: string | null; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   return (
     <button
       className="logout-btn"
       disabled={busy}
+      title={label ? `当前：${label}` : undefined}
       onClick={async () => {
         setBusy(true)
         try {
@@ -139,7 +151,7 @@ function LogoutButton({ onDone }: { onDone: () => void }) {
         }
       }}
     >
-      {busy ? '退出中…' : '退出登录'}
+      {busy ? '退出中…' : label ? `退出（${label}）` : '退出登录'}
     </button>
   )
 }

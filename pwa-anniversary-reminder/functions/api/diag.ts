@@ -43,8 +43,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const t2 = Date.now()
   try {
-    const list = await listReminders(env.DB)
-    steps.listReminders = `返回 ${list.length} 条`
+    const auth = await requireSession(request, env)
+    if (auth.ok && auth.uid) {
+      const list = await listReminders(env.DB, auth.uid)
+      steps.listReminders = `返回 ${list.length} 条`
+    } else {
+      steps.listReminders = '跳过（未登录，无法得知归属人）'
+    }
   } catch (e) {
     steps.listReminders = `抛错: ${e instanceof Error ? e.message : String(e)}`
   }
@@ -55,7 +60,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     envKeys,
     hasDB: Boolean(env.DB),
     hasSessionSecret: Boolean(env.SESSION_SECRET),
-    hasLoginPassphrase: Boolean(env.LOGIN_PASSPHRASE),
     hasCronToken: Boolean(env.CRON_TOKEN),
     hasVapidPublic: Boolean(env.VAPID_PUBLIC_KEY),
     hasVapidPrivate: Boolean(env.VAPID_PRIVATE_KEY),

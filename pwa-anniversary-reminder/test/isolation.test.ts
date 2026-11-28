@@ -474,3 +474,57 @@ describe('真实 SQLite：补货批量查询', () => {
     expect(keys.size).toBe(0)
   })
 })
+
+/**
+ * cron_runs 的 30 天自动清理。
+ *
+ * 这条 SQL 每次 cron 都会执行，写错的后果是「删掉还要用的日志」
+ * 或「越删越少什么都没留下」。边界值必测：正好 30 天前的必须保留。
+ */
+describe('真实 SQLite：cron_runs 日志保留期', () => {
+  const RETENTION_MS = 30 * 86400000
+
+  function seed(db: D1Database, now: number, rows: Array<[string, number]>) {
+    const ins = db.prepare('INSERT INTO cron_runs (id, started_at) VALUES (?, ?)')
+    return Promise.all(rows.map(([id, ts]) => ins.bind(id, ts).run()))
+  }
+
+  it('只删 30 天前的，边界值与近期全部保留', async () => {
+    const db = createTestDb()
+    const now = Date.UTC(2026, 10, 28, 4, 0, 0)
+    await seed(db, now, [
+      ['too-old-31', now - 31 * 86400000],
+      ['too-old-40', now - 40 * 86400000],
+      ['edge-30', now - RETENTION_MS], // 正好 30 天前，必须保留
+      ['recent-29', now - 29 * 86400000],
+      ['just-now', now - 1000],
+    ])
+
+    // 与 functions/api/cron.ts 中完全一致的语句
+    await db
+      .prepare('DELETE FROM cron_runs WHERE started_at < ?')
+      .bind(now - RETENTION_MS)
+      .run()
+
+    const { results } = await db
+      .prepare('SELECT id FROM cron_runs ORDER BY started_at')
+      .all<{ id: string }>()
+    expect(results.map((r) => r.id)).toEqual(['edge-30', 'recent-29', 'just-now'])
+  })
+
+  it('日志很少时不会误删任何东西', async () => {
+    const db = createTestDb()
+    const now = Date.UTC(2026, 10, 28, 4, 0, 0)
+    await seed(db, now, [
+      ['a', now - 1000],
+      ['b', now - 2000],
+    ])
+    await db
+      .prepare('DELETE FROM cron_runs WHERE started_at < ?')
+      .bind(now - RETENTION_MS)
+      .run()
+
+    const row = await db.prepare('SELECT count(*) AS n FROM cron_runs').first<{ n: number }>()
+    expect(row?.n).toBe(2)
+  })
+})

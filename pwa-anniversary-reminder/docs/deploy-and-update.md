@@ -46,6 +46,10 @@ npm run add-user -- --label wife --enable   # 重新启用
 
 **口令不可找回**：D1 里存的是 PBKDF2 哈希。丢了只能 `--reset-pass`。
 
+**在另一台机器上管理**（换电脑、帮朋友重设口令）见 **`docs/manage-users.md`**。
+新机器缺 `.env.local` 和 `wrangler.toml`（都被 gitignore 排除），
+需要手工重建——那份文档里有完整步骤。
+
 ## 部署后如何让 iPhone 上的 PWA 更新
 
 ### 核心事实

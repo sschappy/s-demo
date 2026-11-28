@@ -1,9 +1,9 @@
 /**
  * POST /api/cron
  *
- * 由 GitHub Actions 每 5 分钟调用一次。需要 Bearer token。
+ * 由 cron-job.org 每 5 分钟调用一次。需要 Bearer token。
  *
- * 流程：补货（物化未来 45 天的通知）→ 取出到期未发的 → 推送 → 记录。
+ * 流程：补货（物化未来 45 天的通知）→ 取出到期未发的 → 推送 → 记录 → 清理旧日志。
  */
 
 import type { Env } from './_lib/env'
@@ -12,6 +12,9 @@ import { requireCronToken } from './_lib/auth-middleware'
 import { createD1SchedulerDb } from './_lib/scheduler-db'
 import { runCron } from '../../worker/cron'
 import { sendPush } from '../../worker/push'
+
+/** cron_runs 保留天数对应的毫秒数 */
+const CRON_LOG_RETENTION_MS = 30 * 86400000
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const auth = requireCronToken(request, env)
@@ -65,6 +68,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       result.refilled,
       result.skipped > 0 ? `无订阅丢弃 ${result.skipped} 条` : null,
     )
+    .run()
+    .catch(() => {})
+
+  // 日志自清理：删掉 30 天前的运行记录。
+  //
+  // cron_runs 只是排查用的运行日志，不参与任何业务逻辑。
+  // 每 5 分钟一条 = 每天 288 条 = 每年 10.5 万条，只增不减迟早成为负担。
+  // 留 30 天足够定位「某天为什么没推送」。
+  //
+  // 放在这里而不是单独的任务：cron 本来就在跑，顺手一条 SQL 零额外成本。
+  // 失败不影响主流程（日志清理失败不该让推送报错），所以单独 catch。
+  await env.DB.prepare('DELETE FROM cron_runs WHERE started_at < ?')
+    .bind(startedAt - CRON_LOG_RETENTION_MS)
     .run()
     .catch(() => {})
 
